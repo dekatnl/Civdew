@@ -40,12 +40,22 @@ const jobs=roles.concat(split('Markt|Pakhuis|Molen|Bank|Bibliotheek|School|Unive
 details.push(...split('+5 goud|+80 opslag|+3 productie en voedsel|+8 goud|+3 kennis|+4 kennis|+9 kennis|+60 stadsleven|+2 zicht|+90 stadsleven|+5 goud en snelle schepen|+5 goud per andere stad tot 15|Culturele overwinning|Wetenschappelijke overwinning'))
 const terrain=split('Boerderij|Houtzagerij|Mijn|Weg|Fort'),tr=[1,2,15,16,38],tc=[[8,0,3],[15,0,0,5],[12,0,6],[3,0,0,2],[15,0,4,12]],events=split('Roverskamp|Bandiet|Piraat|Stroper|Dorp|Ruïne|Schat|Oude mijn|Tempel|Handelspost|Natuurwonder|Schipbreuk|Geheime kennis|Huurlingen'),enemy=split('Kampwacht|Bandiet|Piraat|Stroper|Rebel|de veldheer'),moods=split('Agressief|Economisch|Wetenschappelijk|Verdedigend|Expansionistisch|Onvoorspelbaar'),stages=split('Nederzetting|Dorp|Stad|Grote stad|Vestingstad|Metropool'),ranks=split('Rekruut|Soldaat|Veteraan|Elite|Legendarisch'),promos=split('20 extra leven|5 extra schade|8 extra herstel|1 extra stap')
 const emblem=split('🇳🇱|🇫🇷|🇩🇪|🇬🇧|🇮🇹|🇯🇵|🇪🇬|🇬🇷')
-let g,T,P,sel,u,scale=36,x=0,y=0,timer,paths=new Map(),attack=new Set(),busy=false,branch=0,slot=0,fx=[],opts={motion:true,weather:true,music:false,sound:true,fast:false,auto:true},audio,musicTimer,dirty=true,visible=[],byPos,notice=''
+let g,T,P,sel,u,scale=36,x=0,y=0,timer,paths=new Map(),attack=new Set(),busy=false,branch=0,slot=0,fx=[],opts={essential:true,motion:true,weather:true,music:false,sound:true,fast:false,auto:true},audio,musicTimer,dirty=true,visible=[],byPos,notice=''
 const units=i=>g.units.filter(a=>a.i===i),cities=i=>T.filter(t=>t.c?.i===i),at=t=>byPos.get(t.id),dist=(a,b)=>Math.max(Math.abs(a.q-b.q),Math.abs(a.r-b.r),Math.abs(a.q+a.r-b.q-b.r)),near=t=>t.n.map(j=>T[j]),has=(i,j)=>!!P[i]?.tech.includes(j),nat=(i,j)=>P[i]?.n===j,spec=(i,j)=>P[i]?.spec.includes(j),built=(t,j)=>t.c.b.includes(j),coast=t=>near(t).some(b=>!b.l),name=(i,k)=>i===8?enemy[k]:nations[P[i].n][3]===k?nations[P[i].n][4]:jobs[k],unitName=a=>a.i===8?enemy[a.type]:name(a.i,a.k),flag=i=>i===8?'Rovers':P[i].name
 function idx(){byPos=new Map(g.units.map(a=>[a.t,a]))}
-const travel=new WeakMap();function move(a,b){if(opts.motion&&a.i===0)animEnd=performance.now()+360;if(opts.motion&&a.i===0)travel.set(a,{from:T[a.t],at:performance.now()});byPos.delete(a.t);a.t=b.id;byPos.set(a.t,a)}
+const blocked=t=>t.l===5,landOK=t=>!!t.l&&!blocked(t)
+function connect(starts){
+let open=new Set([starts[0]])
+function flood(){for(let t of open)for(let b of near(t))if(landOK(b))open.add(b)}
+flood()
+for(let start of starts)if(!open.has(start)){
+let q=[start],came=new Map([[start,null]])
+for(let t of q){if(open.has(t)){while(t){if(!landOK(t))t.l=1;open.add(t);t=came.get(t)}flood();break}
+for(let b of near(t))if(!came.has(b)&&(landOK(b)||!starts.some(c=>dist(c,b)<=1))){came.set(b,t);q.push(b)}}
+}}
+const travel=new WeakMap();function move(a,b){if(blocked(b))return;if(opts.motion&&a.i===0){let way=[b],p=b;while(paths.via?.has(p)){p=paths.via.get(p);way.unshift(p)}if(p!==T[a.t])way=[T[a.t],b];let duration=Math.min(850,190*(way.length-1));if(duration){travel.set(a,{way,at:performance.now(),duration});animEnd=performance.now()+duration+60}}byPos.delete(a.t);a.t=b.id;byPos.set(a.t,a)}
 function remove(a){byPos.delete(a.t);g.units.splice(g.units.indexOf(a),1)}
-function spawn(t,i,k,type=0){if(!t||at(t))return;let a={i,k,t:t.id,type,h:100,xp:0,up:[],m:0};g.units.push(a);byPos.set(t.id,a);a.m=steps(a);return a}
+function spawn(t,i,k,type=0){if(!t||blocked(t)||at(t))return;let a={i,k,t:t.id,type,h:100,xp:0,up:[],m:0};g.units.push(a);byPos.set(t.id,a);a.m=steps(a);return a}
 const bonus=(a,j)=>a.up.filter(v=>v===j).length,maxhp=a=>a.i===8&&a.type===5?180:100+20*bonus(a,0)+5*rank(a),steps=a=>Math.max(1,speed[a.k]-(season()===3&&a.i!==8?1:0))+bonus(a,3)+(a.k>=12?(nat(a.i,3)?2:0)+spec(a.i,7):nat(a.i,11)&&[5,6].includes(a.k)?1:0),rank=a=>[8,20,38,64].filter(n=>a.xp>=n).length,life=t=>90+25*nat(t.c.i,2)+60*built(t,22)+90*built(t,24)+40*spec(t.c.i,11)+10*t.c.lv,limit=i=>sum(cities(i).map(t=>3+t.c.lv*2)),count=i=>sum(units(i).map(a=>1+!!a.cargo)),cap=i=>140+sum(cities(i).map(t=>25+80*built(t,16))),costStr=a=>a.map((v,j)=>v?v+' '+res[j].toLowerCase():'').filter(Boolean).join(' · ')||'Gratis',can=(i,a)=>a.every((v,j)=>P[i].stock[j]>=v),give=(i,a,m=1)=>a.forEach((v,j)=>P[i].stock[j]=clamp(P[i].stock[j]+v*m,0,cap(i))),pay=(i,a)=>give(i,a,-1)
 function log(s){g.log.unshift(g.turn+' · '+s);g.log.length=Math.min(60,g.log.length)}
 function relation(i,j){return g.dip[[i,j].sort().join(':')]??={mode:g.turn<=g.grace?'Vrede':'Oorlog',until:g.grace+1,trade:0}}
@@ -74,16 +84,16 @@ inside.sort((a,b)=>noise[a.id]-noise[b.id]).forEach((t,i)=>{let p=i/inside.lengt
 let ring=new Set(starts.flatMap(t=>t.n))
 for(let t of starts){t.l=1;let a=t;while(a!==center){a=pick(near(a).filter(b=>dist(b,center)<dist(a,center)));a.l=a.l||1}}
 for(let t of starts){let ns=shuffle(near(t)),wet=ns.find(b=>near(b).some(v=>!v.l&&!ring.has(v.id)))||ns[0];wet.l=0;let others=shuffle([1,2,3,4,5]);for(let b of ns)if(b!==wet)b.l=others.pop()}
-for(let t of starts){
+connect(starts);for(let t of starts){
 let i=P.length,z=i||n===8?pick(pool):n;pool.splice(pool.indexOf(z),1);P.push({name:nations[z][0],n:z,stock:[[35,20,18,12,3,0],[60,30,32,22,6,0],[100,65,58,50,18,20]][val("stockpile")],tech:[0,1],target:2,spec:[],num:0,mood:pick(range(6)),debt:0})
-found(t,i);spawn(t,i,1);spawn(near(t).find(v=>v.l===4),i,11);spawn(near(t).filter(v=>v.l&&!at(v)).sort((a,b)=>dist(a,center)-dist(b,center))[0],i,0)}
-for(let m=0;m<Math.ceil(N/20);m++){let row=2+Math.floor(random()*(N-4));for(let j=1;j<N-1;j++){let t=T[row*N+j];if(t.l&&t.owner==null)t.river=true;row=clamp(row+pick([0,0,1,-1]),1,N-2)}}
-for(let t of T){if(t.c||at(t)||t.owner!=null)continue
+found(t,i);spawn(t,i,1);spawn(near(t).find(v=>v.l===4),i,11);spawn(near(t).filter(v=>landOK(v)&&!at(v)).sort((a,b)=>dist(a,center)-dist(b,center))[0],i,0)}
+for(let m=0;m<Math.ceil(N/20);m++){let row=2+Math.floor(random()*(N-4));for(let j=1;j<N-1;j++){let t=T[row*N+j];if(landOK(t)&&t.owner==null)t.river=true;row=clamp(row+pick([0,0,1,-1]),1,N-2)}}
+for(let t of T){if(blocked(t)||t.c||at(t)||t.owner!=null)continue
 if(!t.l&&near(t).every(b=>!b.l)&&random()<.06){t.l=6;t.e=6}
 else if(random()<.075)t.e=t.l?pick([3,4,5,6,7,8,9,10,12,13]):11}
-if(g.wild)for(let k of range(g.dense?Math.floor(N/4):2)){let t=pick(T.filter(a=>a.l&&a.owner==null&&T.filter(b=>b.c||b.e===0).every(b=>dist(a,b)>=4)));if(t){t.e=0;spawn(t,8,1,0)}}
+if(g.wild)for(let k of range(g.dense?Math.floor(N/4):2)){let t=pick(T.filter(a=>landOK(a)&&a.owner==null&&T.filter(b=>b.c||b.e===0).every(b=>dist(a,b)>=4)));if(t){t.e=0;spawn(t,8,1,0)}}
 for(let t of T){if(t.e===3){if(g.dense&&units(8).length<8)spawn(t,8,0,3);else t.e=6}
-if(g.dense&&units(8).length<8&&t.owner==null&&!at(t)&&random()<.009){t.e=t.l?1:2;spawn(t,8,t.l?1:13,t.l?1:2)}}
+if(!blocked(t)&&g.dense&&units(8).length<8&&t.owner==null&&!at(t)&&random()<.009){t.e=t.l?1:2;spawn(t,8,t.l?1:13,t.l?1:2)}}
 for(let i=0;i<P.length;i++)for(let j=0;j<i;j++)relation(i,j);borders();resume();if(g.tut)guide()}
 function yields(t){let c=t.c,i=c.i,b=j=>+built(t,j),a=[4+c.lv+5*b(15)+8*b(18)+5*b(25)+c.income+3*has(i,17)+5*spec(i,4)+6*b(25)*spec(i,6)+b(26)*(c.raid>g.turn?0:Math.min(15,5*(cities(i).length-1)))+2*(nat(i,0)&&coast(t)),3+4*nat(i,6)+3*b(17)+5*spec(i,0),1+4*spec(i,1),1,0,3+c.lv+3*b(19)+4*b(20)+9*b(21)+3*has(i,32)+3*nat(i,7)+5*spec(i,8)]
 for(let v of T)if(v.owner===t.id&&v!==t){if(at(v)&&hostile(i,at(v).i))continue;
@@ -102,7 +112,7 @@ for(let j of range(P.length))if(j!==i&&cities(j).length){let d=relation(i,j);if(
 if(!i)for(let k of g.bundles)packs[k][3].forEach((v,j)=>gross[j]+=v);return {gross,out,net:gross.map((v,j)=>v-out[j])}}
 const prod=t=>4+t.c.lv+3*built(t,17)+2*has(t.c.i,31)+3*spec(t.c.i,10)+2*nat(t.c.i,4)+2*nat(t.c.i,2)+3*nat(t.c.i,9)
 function price(i,k){return materials[k].map(v=>Math.ceil(v*(has(i,20)?.8:1)))}
-function berth(t,k){return [t,...near(t)].find(b=>!at(b)&&(k>=12?!b.l:b.l)&&(!b.c||b.c.i===t.c.i))}
+function berth(t,k){return [t,...near(t)].find(b=>!at(b)&&(k>=12?!b.l:landOK(b))&&(!b.c||b.c.i===t.c.i))}
 function reason(t,k){let c=t.c,i=c.i,missing=req[k].filter(j=>!has(i,j)).map(j=>tech[j]);if(missing.length)return missing.join(' + ');if(c.lv<lvl[k])return 'Stadsniveau '+lvl[k];if((k>=12&&k<=14||k===25)&&!coast(t))return 'Kust nodig';if(k===26&&cities(i).length<2)return 'Tweede stad nodig';if(k>=27&&P[i].tech.length<16)return '16 ontdekkingen nodig';if(k<15&&count(i)+cities(i).filter(a=>a.c.job!==null&&a.c.job<15).length>=limit(i))return 'Leger vol';if(!can(i,price(i,k)))return 'Te weinig voorraad';return ''}
 function order(t,k){if(t.c.job!==null||reason(t,k))return;t.c.job=k;t.c.paid=price(t.c.i,k);pay(t.c.i,t.c.paid)}
 const need=(i,k)=>Math.round((11+Math.floor((k%7+1)/2)*9+P[i].tech.length)*(1+Math.max(0,cities(i).length-1)*.12)),prev=k=>k%7===0?null:k%7<3?k-k%7:k-2,available=(i,k)=>!has(i,k)&&(prev(k)===null||has(i,prev(k))),choices=i=>range(42).filter(k=>available(i,k)),special=(i,b)=>P[i].tech.filter(k=>Math.floor(k/7)===b).length>=4&&!P[i].spec.some(s=>Math.floor(s/2)===b)
@@ -110,16 +120,16 @@ function study(i){let p=P[i],k=p.target;if(k===null||!available(i,k))return;let 
 function reward(t,k){let c=t.c;if(k===0){let b=berth(t,1);if(!b||count(c.i)>=limit(c.i))return;spawn(b,c.i,1)}if(k===1)c.income+=3;if(k===2){c.ext++;borders()}c.choice--}
 function tick(i){let p=P[i],cs=cities(i);if(!cs.length)return;let {net}=economy(i);p.debt=p.stock[0]+net[0]<0||p.stock[1]+net[1]<0?p.debt+1:0;give(i,net);study(i)
 for(let a of units(i)){let heal=a.rest||a.m===steps(a)?16+8*(T[a.t].crop===21)+10*has(i,30)+8*bonus(a,2)+10*spec(i,9):0;if(units(i).some(v=>v.k===10&&(v.rest||v.m===steps(v))&&dist(T[a.t],T[v.t])<=1))heal+=20;a.h=Math.min(maxhp(a),a.h+heal);a.m=steps(a);a.rest=false}
-for(let t of cs){let c=t.c;c.h=Math.min(life(t),c.h+6);c.unrest=p.debt;if(p.debt>=2&&g.wild&&units(8).length<(g.dense?8:3)&&p.debt%3===2){let b=near(t).find(a=>a.l&&!at(a)&&!a.c);if(b){spawn(b,8,1,4);if(!i)log('Opstand bij '+c.name)}}
+for(let t of cs){let c=t.c;c.h=Math.min(life(t),c.h+6);c.unrest=p.debt;if(p.debt>=2&&g.wild&&units(8).length<(g.dense?8:3)&&p.debt%3===2){let b=near(t).find(a=>landOK(a)&&!at(a)&&!a.c);if(b){spawn(b,8,1,4);if(!i)log('Opstand bij '+c.name)}}
 let food=Math.ceil((9+c.lv*4)*(has(i,6)?.75:1));if(c.lv<(has(i,39)?6:4)&&!c.choice&&p.stock[1]>=food){c.growth++;if(c.growth>=2+c.lv){p.stock[1]-=food;c.growth=0;c.lv++;c.choice++;borders();if(i)reward(t,pick([1,2]));else log(c.name+' groeit naar niveau '+c.lv)}}
 let k=c.job;if(k===null)continue;c.work+=prod(t)*(k>=27&&nat(i,2)?2:1);if(c.work<work[k])continue
 if(k<15){let b=berth(t,k);if(!b||count(i)>=limit(i)){if(i){give(i,c.paid||price(i,k));c.work=0;c.job=null}continue;}spawn(b,i,k)}else{let old=life(t);c.b.push(k);c.h+=life(t)-old}
 if(!i)log(c.name+' voltooit '+name(i,k));c.work=0;c.job=null}}
 function reachMap(a){
 let src=T[a.t],m=new Map([[src,0]]),targets=new Set()
-if(a.m<=0)return [m,targets]
-let q=[src];while(q.length){let b=q.shift();for(let t of near(b)){if(at(t)||t.c&&t.c.i!==a.i||!!t.l!==(a.k<12)||!t.l&&!has(a.i,23)&&a.i!==8&&near(t).every(v=>!v.l))continue
-let d=m.get(b)+(t.road?.5:t.river||t.l===5?Math.min(2,steps(a)):1);if(d<=a.m&&d<(m.get(t)??Infinity)){m.set(t,d);q.push(t)}}}
+m.via=new Map();if(a.m<=0)return [m,targets]
+let q=[src];while(q.length){let b=q.shift();for(let t of near(b)){if(blocked(t)||at(t)||t.c&&t.c.i!==a.i||!!t.l!==(a.k<12)||!t.l&&!has(a.i,23)&&a.i!==8&&near(t).every(v=>!v.l))continue
+let d=m.get(b)+(t.road?.5:t.river?Math.min(2,steps(a)):1);if(d<=a.m&&d<(m.get(t)??Infinity)){m.set(t,d);m.via.set(t,b);q.push(t)}}}
 if(power[a.k])for(let t of T){if(dist(src,t)>reach[a.k])continue;let v=at(t)||t.c;if(v&&hostile(a.i,v.i)&&(!a.i?t.seen:true))targets.add(t)}
 return [m,targets]}
 function damage(a,t){let v=at(t),i=a.i,d=power[a.k]+3*rank(a)+5*bonus(a,1)+0+(i<8&&nations[P[i].n][3]===a.k?6:0)
@@ -133,10 +143,10 @@ else if(a.i===8||reach[a.k]>1||a.k>=12||a.h<=0)b.h=1
 else{log(b.name+' valt in handen van '+flag(a.i));b.i=a.i;b.h=45;b.job=null;b.work=0;b.choice=0;move(a,t);if(!cities(i).length)for(let z of units(i))remove(z);borders()}}
 if(a.h<=0&&g.units.includes(a))remove(a)
 if(!a.i||!i){fx.push({src,t,d,time:performance.now()});tone(120);if(!i)log(unitName(a)+' doet '+d+' schade');else note('Je doet '+d+' schade')}}
-function site(t){return !!t.l&&!t.c&&t.owner==null&&T.every(a=>!a.c||dist(t,a)>=3)}
-function enter(a,t){move(a,t);if(a.i===8||t.e==null)return;let e=t.e,i=a.i,s=''
+function site(t){return landOK(t)&&!t.c&&t.owner==null&&T.every(a=>!a.c||dist(t,a)>=3)}
+function enter(a,t){if(blocked(t))return;move(a,t);if(a.i===8||t.e==null)return;let e=t.e,i=a.i,s=''
 if(e===0)P[i].cleared=(P[i].cleared||0)+1;if(e===4&&site(t)){found(t,i);s='Dorp sluit zich aan'}
-else if(e===13&&count(i)<limit(i)){let b=near(t).find(v=>v.l&&!at(v)&&!v.c);if(!b)return;spawn(b,i,4);s='Huurling sluit zich aan'}
+else if(e===13&&count(i)<limit(i)){let b=near(t).find(v=>landOK(v)&&!at(v)&&!v.c);if(!b)return;spawn(b,i,4);s='Huurling sluit zich aan'}
 else if(e===9||e===10||e===13)return
 else{let loot=[[32,8,8],[18],[25],[0,12],[12,12],[8,0,0,12,0,8],[32],[0,0,0,14,9],[0,0,0,0,0,24],[],[],[14,0,16],[0,0,0,0,0,32]][e];give(i,loot);s=events[e]+' · '+costStr(loot)}
 t.e=null;if(!i){log(s);note(s);tone(720)}}
@@ -144,7 +154,7 @@ function improve(t,k,i){let a=at(t),cost=k===0&&nat(i,1)?[4,0,3]:tc[k];if(!a||a.
 if(k===3?t.road:t.imp!=null||![ [1,4,6],[2],[3,5],[],[1,2,3,4,5,6] ][k].includes(t.l))return false
 pay(i,cost);if(k===3)t.road=true;else t.imp=k;a.m=0;return true}
 function wildTurn(){if(!g.wild)return
-if(g.turn%(4*g.span)===3*g.span&&!units(8).some(v=>v.type===5)){let z=T.filter(v=>v.l&&!v.c&&!at(v)).sort((a,b)=>dist(a,T[Math.floor(T.length/2)])-dist(b,T[Math.floor(T.length/2)]))[0];if(z){spawn(z,8,4,5).h=180;z.seen=true;log('de veldheer verschijnt in het midden!')}}
+if(g.turn%(4*g.span)===3*g.span&&!units(8).some(v=>v.type===5)){let z=T.filter(v=>landOK(v)&&!v.c&&!at(v)).sort((a,b)=>dist(a,T[Math.floor(T.length/2)])-dist(b,T[Math.floor(T.length/2)]))[0];if(z){spawn(z,8,4,5).h=180;z.seen=true;log('de veldheer verschijnt in het midden!')}}
 for(let t of T)if(t.e===0&&g.turn%(2*g.span)===0&&units(8).length<(g.dense?8:3)&&!at(t)&&!t.c)spawn(t,8,1,0)
 for(let a of units(8)){a.m=steps(a);let t=T[a.t],[m,e]=reachMap(a);if(e.size){strike(a,[...e][0]);continue}if(a.type===3||t.e===0||g.turn<4)continue;let goal=g.units.filter(b=>b.i<8).map(b=>T[b.t]).concat(T.filter(b=>b.c||a.type===1&&b.road)).sort((j,k)=>dist(j,t)-dist(k,t))[0]
 if(goal&&dist(t,goal)<=5){let b=[...m.keys()].sort((j,k)=>dist(j,goal)-dist(k,goal))[0];move(a,b);if(a.type===1&&b.owner!=null){let town=T[b.owner],i=town.c.i;pay(i,[5]);town.c.raid=g.turn+3;if(!i)log('Rovers plunderen '+town.c.name)}}}}
@@ -164,7 +174,7 @@ if(a.k===9&&site(t)){found(t,i);remove(a);continue}
 if(a.k===11&&[2,1,0,3,4].some(k=>improve(t,k,i)))continue
 let [m,e]=reachMap(a);if(e.size){strike(a,[...e].sort((a,b)=>(at(a)||a.c).h-(at(b)||b.c).h)[0]);continue}
 if(a.h<40)continue;let invade=g.turn>=[16,10,5][g.diff]+(mood===3?6:mood===0?-3:0)
-let goals=T.filter(b=>a.k===9?site(b):a.k===11?b.owner!=null&&T[b.owner].c.i===i&&!b.c&&b.imp==null&&!b.road:invade&&b.c&&hostile(i,b.c.i)||b.e!=null&&dist(b,t)<6&&b.e!==10&&b.e!==9)
+let goals=T.filter(b=>a.k===9?site(b):a.k===11?landOK(b)&&b.owner!=null&&T[b.owner].c.i===i&&!b.c&&b.imp==null&&!b.road:invade&&b.c&&hostile(i,b.c.i)||b.e!=null&&dist(b,t)<6&&b.e!==10&&b.e!==9)
 let target=goals.sort((j,k)=>dist(j,t)-dist(k,t)-20*(j.c?.i===p.goal&&p.goal!=null)+20*(k.c?.i===p.goal&&p.goal!=null))[0];if(!target)continue
 let moves=[...m.keys()].filter(b=>b!==t);if(moves.length){let b=Math.random()<.15?pick(moves):moves.sort((b,c)=>dist(b,target)-dist(c,target))[0];a.m-=m.get(b);enter(a,b)}}}
 function score(i){return (!i&&g.bundles.length===4?60:0)+sum(cities(i).map(t=>20+t.c.lv*6+t.c.b.length*6))+count(i)*2+P[i].tech.length*8}
@@ -186,17 +196,17 @@ function modal(title,h,back='hide()'){if(busy)return;$('panel').innerHTML=(title
 function hide(){$('veil').hidden=true;refresh()}
 function save(){try{localStorage['prism5.'+slot]=JSON.stringify(g);localStorage.k3options=JSON.stringify(opts)}catch{note('Lokale opslag niet beschikbaar')}}
 function read(j){try{return JSON.parse(localStorage['prism5.'+j])}catch{return null}}
-function setup(){let slots=range(3).map(read),free=slots.findIndex(s=>!s||s.end);modal('','<div class="hero"><img width="74" height="74" src="'+document.querySelector('link[rel=icon]').href+'"><small>PRISMA • WERELDATLAS</small><h1>Kroonlanden</h1></div>'+slots.map((s,j)=>s&&!s.end?item('Verder met '+s.P[0].name,'Spel '+(j+1)+' · Beurt '+s.turn+' / '+s.max,'loadGame('+j+')'):'').join('')+choice('nation','🌍 Land',nations.map((n,j)=>emblem[j]+' '+n[0]).concat('Willekeurig'),0)+'<small id="perk"></small>'+choice('ai','⚔ Rivalen',range(7).map(j=>j+1+(j?' landen':' land')),2)+choice('size','🗺 Kaart',['Klein · 15×15','Normaal · 19×19','Groot · 23×23','XL · 29×29','XXL · 37×37','Atlas · 45×45'],1)+choice('diff','🏆 Niveau',['Rustig','Normaal','Zwaar'],1)+choice('limit','⏳ Beurten',['40','60','100','160'],1)+'<details><summary>Kaart en spelregels</summary><label>Seed<input id="seed" placeholder="Willekeurig" maxlength="36" autocapitalize="off"></label><small>Bij vier of meer rivalen is de kaart minimaal normaal.</small>'+choice('span','📅 Seizoen',['3 beurten','5 beurten','8 beurten'],1)+choice('lakes','🌊 Water',['Weinig','Normaal','Veel'],1)+choice('stockpile','🎒 Voorraad',['Schaars','Normaal','Rijk'],1)+choice('peace','🕊 Startvrede',['Geen','8 beurten','16 beurten'],2)+choice('fog','Kaart',['Ontdekken','Zichtbaar'],0)+choice('wild','Rovers',['Schaars','Uit','Normaal'],0)+choice('guide','Rondleiding',['Aan','Uit'],1)+'</details>'+choice('slot','Opslaan in',slots.map((s,j)=>(j+1)+' · '+(s?s.P[0].name+' '+s.turn:'Leeg')),Math.max(0,free))+btn('Sticht je rijk','newGame()','gold launch'),false);$('nation').onchange=()=>{let n=nations[+$('nation').value];$('perk').innerHTML=portrait(+$('nation').value)+(n?n[2]+' · '+n[4]+' vervangt '+roles[n[3]]:'Een willekeurig land')};$('nation').onchange()}
+function setup(){let slots=range(3).map(read),free=slots.findIndex(s=>!s||s.end);modal('','<div class="hero"><img width="74" height="74" src="'+document.querySelector('link[rel=icon]').href+'"><small>PRISMA II • WERELDATLAS</small><h1>Kroonlanden</h1></div>'+slots.map((s,j)=>s&&!s.end?item('Verder met '+s.P[0].name,'Spel '+(j+1)+' · Beurt '+s.turn+' / '+s.max,'loadGame('+j+')'):'').join('')+choice('nation','🌍 Land',nations.map((n,j)=>emblem[j]+' '+n[0]).concat('Willekeurig'),0)+'<small id="perk"></small>'+choice('ai','⚔ Rivalen',range(7).map(j=>j+1+(j?' landen':' land')),2)+choice('size','🗺 Kaart',['Klein · 15×15','Normaal · 19×19','Groot · 23×23','XL · 29×29','XXL · 37×37','Atlas · 45×45'],1)+choice('diff','🏆 Niveau',['Rustig','Normaal','Zwaar'],1)+choice('limit','⏳ Beurten',['40','60','100','160'],1)+'<details><summary>Kaart en spelregels</summary><label>Seed<input id="seed" placeholder="Willekeurig" maxlength="36" autocapitalize="off"></label><small>Bij vier of meer rivalen is de kaart minimaal normaal.</small>'+choice('span','📅 Seizoen',['3 beurten','5 beurten','8 beurten'],1)+choice('lakes','🌊 Water',['Weinig','Normaal','Veel'],1)+choice('stockpile','🎒 Voorraad',['Schaars','Normaal','Rijk'],1)+choice('peace','🕊 Startvrede',['Geen','8 beurten','16 beurten'],2)+choice('fog','Kaart',['Ontdekken','Zichtbaar'],0)+choice('wild','Rovers',['Schaars','Uit','Normaal'],0)+choice('guide','Rondleiding',['Aan','Uit'],1)+'</details>'+choice('slot','Opslaan in',slots.map((s,j)=>(j+1)+' · '+(s?s.P[0].name+' '+s.turn:'Leeg')),Math.max(0,free))+btn('Sticht je rijk','newGame()','gold launch'),false);$('nation').onchange=()=>{let n=nations[+$('nation').value];$('perk').innerHTML=portrait(+$('nation').value)+(n?n[2]+' · '+n[4]+' vervangt '+roles[n[3]]:'Een willekeurig land')};$('nation').onchange()}
 function newGame(){let j=+$('slot').value;if(read(j)&&!confirm('Spel '+(+j+1)+' vervangen?'))return;start()}
 function loadGame(j){slot=j;g=read(j);resume()}
-function resume(){P=g.P;T=g.T;idx();branch=0;scale=opts.zoom||Math.min(54,innerWidth/7.6);busy=false;fx=[];focusOn(cities(0)[0]);hide()}
+function resume(){P=g.P;T=g.T;idx();for(let t of T)if(blocked(t)){if(t.c||at(t)||t.imp!=null||t.road||t.e!=null)t.l=3;else{t.river=false;t.volcano=(Math.imul(t.id+33,2654435761)>>>0)%7===0}}branch=0;scale=opts.zoom||Math.min(54,innerWidth/7.6);busy=false;fx=[];focusOn(cities(0)[0]);hide()}
 function focusOn(t){if(!t||busy)return;if(scale<21)scale=opts.zoom||51;x=t.X;y=t.Y;sel=t;u=at(t)?.i===0?at(t):null;refresh()}
 function jump(id){focusOn(T[id]);hide()}
 function nextUnit(){if(busy)return;let a=units(0).filter(v=>v.m>0);if(!a.length){refresh();note('Alle troepen zijn klaar');return}focusOn(T[a[(a.indexOf(u)+1)%a.length].t])}
 function refresh(){if(!g||g.end||busy)return;if(u&&!g.units.includes(u))u=null;reveal();save();dirty=true
 let p=P[0],t=sel,c=t.c,v=at(t),{net}=economy(0);[paths,attack]=u?reachMap(u):[new Map(),new Set()]
 $('topbar').innerHTML=btn('☰<small>Menu</small>','menu()')+res.map((s,j)=>btn(inline([14,4,2,3,12,13][j])+'<span style="color:'+ink[j]+'">'+p.stock[j]+'</span><small>'+s+'<br>'+(net[j]>=0?'+':'')+net[j]+'</small>','stock('+j+')')).join('')
-let title=v?unitName(v)+(power[v.k]?' Lv.'+(rank(v)+1):'')+' · '+v.h+' HP':c?c.name:t.crop!=null?plot[t.crop-6]:t.imp!=null?terrain[t.imp]:t.l===2?(t.id%2?'Naaldbos':'Loofbos'):land[t.l],sub=u?(u.m?u.m+' stappen · '+(attack.size?'Rood is aanval':'Witte stip is lopen'):'Actie gebruikt'):v?flag(v.i):c?flag(c.i)+' · '+c.h+' HP':tileInfo(t)
+let title=v?unitName(v)+(power[v.k]?' Lv.'+(rank(v)+1):'')+' · '+v.h+' HP':c?c.name:t.crop!=null?plot[t.crop-6]:t.imp!=null?terrain[t.imp]:t.l===2?(t.id%2?'Naaldbos':'Loofbos'):t.volcano?'Vulkaan':land[t.l],sub=u?(u.m?u.m+' stappen · '+(attack.size?'Rood is aanval':'Witte stip is lopen'):'Actie gebruikt'):v?flag(v.i):c?flag(c.i)+' · '+c.h+' HP':tileInfo(t)
 if(c&&v)title+=' · '+c.name
 let action=(c?.i===0?btn(c.choice?'Bonus':c.job===null?'Bouw':'Stad','city()',c.choice||c.job===null?'gold':''):'')+btn(u&&rank(u)>u.up.length?'★ Promotie':u?'Acties':'Details','tile()')+(u?btn('Rust','restUnit()'):'')+btn('Volgende','nextUnit()')
 $('bottom').innerHTML='<div id="info" onclick="tile()">'+seasons[season()]+' '+(1+(g.turn-1)%g.span)+'/'+g.span+' · '+title+'<small>'+sub+'</small></div><div class="row">'+action+'</div><div class="row">'+['Steden','Leger','Kennis','Wereld','Beurt '+g.turn].map((s,j)=>btn('<span>'+inline([10,17,13,20,21][j])+'</span>'+s,['empire()','army()','science()','world()','advance()'][j])).join('')+'</div>';draw()}
@@ -214,9 +224,9 @@ function science(b=Math.floor((P[0].target??0)/7)){branch=b;let p=P[0],k=p.targe
 modal('Academie · '+p.tech.length+'/42',(k==null?'<h3>Alle kennis ontdekt</h3>':'<div class="festival"><b>'+tech[k]+'</b> · '+p.stock[5]+' / '+n+meter(p.stock[5],n)+'+'+v+' per beurt · circa '+Math.max(1,Math.ceil((n-p.stock[5])/Math.max(v,1)))+' beurten<br>'+effect[k]+'</div>')+(a.length>1?'<p>'+a.map(j=>tech[j]).join(' → ')+'</p>':'')+'<p>Kies ook een later doel. De academie plant alle tussenstappen. Wisselen kost geen kennis.</p>'+[0,3].map(n=>'<div class="row">'+range(3).map(j=>btn(branches[n+j]+(special(0,n+j)?' ✦':''),'science('+(n+j)+')',b===n+j?'sel':'')).join('')+'</div>').join('')+'<div class="tree">'+range(7).map(j=>{let z=b*7+j;return btn(tech[z]+'<small>'+(has(0,z)?'✓ Ontdekt':z===k?'Actief':a.includes(z)?'Gepland':available(0,z)?need(0,z)+' kennis':'Na '+tech[prev(z)])+'</small>','techInfo('+z+')',has(0,z)?'done':a.includes(z)?'sel':'')}).join('')+'</div><h3>Specialisatie</h3><small>Na vier ontdekkingen in deze tak kies je één blijvend voordeel.</small>'+[2*b,2*b+1].map(j=>item(specs[j][0]+(spec(0,j)?' ✓':''),specs[j][1],'chooseSpec('+j+')',!special(0,b))).join(''))}
 function techInfo(j){let a=route(0,j);modal(tech[j],'<p>'+effect[j]+'</p><p>'+(a.length?a.map(k=>tech[k]).join(' → ')+'<br>Huidige prijs van de eerste stap · '+need(0,a[0]):'✓ Ontdekt')+'</p>'+(a.length?btn('Plan onderzoek','plan('+j+')','gold'):''),'science(branch)')}
 function chooseSpec(j){if(special(0,j>>1))modal(specs[j][0],'<p>'+specs[j][1]+' voor de rest van het spel.</p>'+btn('Definitief kiezen','P[0].spec.push('+j+');refresh();science(branch)','gold'),'science(branch)')}
-function tileInfo(t){return [land[t.l],t.e!=null?events[t.e]:'',t.river?'Rivier':'',t.road?t.river?'Brug':'Weg':'',terrain[t.imp],t.owner!=null?T[t.owner].c.name:'Vrij gebied'].filter(Boolean).join(' · ')}
+function tileInfo(t){return [t.volcano?'Vulkaan':land[t.l],t.e!=null?events[t.e]:'',t.river?'Rivier':'',t.road?t.river?'Brug':'Weg':'',terrain[t.imp],t.owner!=null?T[t.owner].c.name:'Vrij gebied'].filter(Boolean).join(' · ')}
 const plot=split('Graanveld|Boerderij|Moestuin|Weide|Boomgaard|Visserij|Houtkap|Steengroeve|IJzermijn|Goudmijn|Kleiput|Koolmijn|Dorpskern|Haven|Wachttoren|Legerkamp|Bibliotheek'),perks={11:'+4 voedsel',19:'+5 goud',15:'+6 goud',16:'+4 steen',17:'+3 ijzer',20:'Onthult 3 ringen',21:'+2 goud en 8 extra herstel bij rust',22:'+4 kennis'}
-function tile(){if(busy)return;let t=sel,a=at(t),s='<p>'+(t.crop!=null?plot[t.crop-6]+' · ':'')+tileInfo(t)+'</p><small>'+['Visserij levert voedsel','Voedsel en boerderijen','Hout en zagerijen','Steen en mijnen','Extra voedsel','Steen en ijzer na Mijnbouw','Geschikt voor een boerderij'][t.l]+(t.e!=null?' · '+['Elke vijf beurten versterking. Bezet het kamp voor buit.','Bezet de plek na de strijd voor goud','Vaar hierheen voor goud','Jagen levert extra voedsel','Neem in voor een gratis stad op voldoende afstand','Steen, goud en kennis','Goud','Steen en ijzer','Kennis','Koop hier ijzer','Binnen je grenzen +2 kennis','Goud en hout','Kennis','Gratis zwaardvechter bij ruimte'][t.e]:'')+'</small>';if(t.l&&t.owner==null&&!a){let edge=near(t).find(v=>v.owner!=null&&T[v.owner].c.i===0);if(edge)s+=item('Koop grond','25 goud · sluit aan bij '+T[edge.owner].c.name,'sel.claim='+edge.owner+';pay(0,[25]);borders();hide()',!can(0,[25]))}
+function tile(){if(busy)return;let t=sel,a=at(t),s='<p>'+(t.crop!=null?plot[t.crop-6]+' · ':'')+tileInfo(t)+'</p><small>'+['Visserij levert voedsel','Voedsel en boerderijen','Hout en zagerijen','Steen en mijnen','Extra voedsel','Onbegaanbaar · levert steen en na Mijnbouw ook ijzer binnen je grenzen','Geschikt voor een boerderij'][t.l]+(t.e!=null?' · '+['Elke vijf beurten versterking. Bezet het kamp voor buit.','Bezet de plek na de strijd voor goud','Vaar hierheen voor goud','Jagen levert extra voedsel','Neem in voor een gratis stad op voldoende afstand','Steen, goud en kennis','Goud','Steen en ijzer','Kennis','Koop hier ijzer','Binnen je grenzen +2 kennis','Goud en hout','Kennis','Gratis zwaardvechter bij ruimte'][t.e]:'')+'</small>';if(t.l&&t.owner==null&&!a){let edge=near(t).find(v=>v.owner!=null&&T[v.owner].c.i===0);if(edge)s+=item('Koop grond','25 goud · sluit aan bij '+T[edge.owner].c.name,'sel.claim='+edge.owner+';pay(0,[25]);borders();hide()',!can(0,[25]))}
 if(t.c)s+=item(t.c.name+' · '+t.c.h+' HP',flag(t.c.i)+' · '+stages[t.c.lv-1],'city()',t.c.i!==0)
 if(a)s+='<h3>'+unitName(a)+' · '+flag(a.i)+'</h3><small>'+details[a.k]+'<br>'+a.h+' / '+maxhp(a)+' HP · Bereik '+reach[a.k]+' · '+a.m+' stappen<br>'+ranks[rank(a)]+' · '+a.xp+' XP · '+a.up.map(j=>promos[j]).join(' · ')+'</small>'
 if(a&&a.i===0){u=a;
@@ -229,12 +239,12 @@ for(let j of list)s+=item(plot[j-6]+' · #'+b.id,perks[j]+' · 12 goud, 5 hout',
 if(a.k===11&&t.imp===0&&t.owner!=null&&!T[t.owner].c.i)s+=['Moestuin','Weide','Boomgaard'].map((v,j)=>item(v,['+2 kennis buiten de winter','+2 voedsel, ook in winter','+3 goud buiten de winter'][j]+' · 5 goud','sel.crop='+(8+j)+';pay(0,[5]);u.m=0;hide()',!a.m||!can(0,[5])||t.crop===8+j)).join('')
 if(a.k===11){s+='<h3>Verbeteren</h3>';for(let k of range(5)){let valid=t.owner!=null&&!T[t.owner].c.i&&!t.c&&(k===3?!t.road:t.imp==null&&[[1,4,6],[2],[3,5],[],[1,2,3,4,5,6]][k].includes(t.l)),cost=k===0&&nat(0,1)?[4,0,3]:tc[k];s+=item(terrain[k],costStr(cost)+' · '+(!valid?'Andere eigen tegel nodig':!has(0,tr[k])?'Vereist '+tech[tr[k]]:['Extra voedsel','Extra hout','Steen en ijzer','Halve bewegingskosten','35% minder schade'][k]),'improve(sel,'+k+',0);hide()',!valid||!a.m||!has(0,tr[k])||!can(0,cost))}
 if(t.l===2&&t.owner!=null&&!T[t.owner].c.i&&!t.c)s+=item('Bos kappen','Ontvang 15 hout. Bos en zagerij verdwijnen.','sel.l=1;sel.imp=null;give(0,[0,0,15]);u.m=0;hide()',!a.m||!has(0,2))}
-if(a.k===12){s+='<p>'+(a.cargo?unitName(a.cargo)+' aan boord. Ga naast vrij land liggen.':'Ga naast een eigen landtroep liggen om die aan boord te nemen.')+'</p>';for(let b of near(t))if(b.l&&(a.cargo?!at(b)&&(!b.c||!b.c.i):at(b)?.i===0))s+=item(a.cargo?'Ontscheep op '+land[b.l]+' #'+b.id:'Neem '+unitName(at(b))+' mee','Gebruikt de beurt van de boot','transport('+b.id+')',!a.m)}
+if(a.k===12){s+='<p>'+(a.cargo?unitName(a.cargo)+' aan boord. Ga naast vrij land liggen.':'Ga naast een eigen landtroep liggen om die aan boord te nemen.')+'</p>';for(let b of near(t))if(landOK(b)&&(a.cargo?!at(b)&&(!b.c||!b.c.i):at(b)?.i===0))s+=item(a.cargo?'Ontscheep op '+land[b.l]+' #'+b.id:'Neem '+unitName(at(b))+' mee','Gebruikt de beurt van de boot','transport('+b.id+')',!a.m)}
 let z=({0:5,1:4,3:4,4:6,5:6,7:8})[a.k];if(z!=null)s+=item('Upgrade naar '+name(0,z),costStr(price(0,z))+' · '+req[z].map(k=>tech[k]).join(' en '),'pay(0,price(0,'+z+'));u.k='+z+';u.m=0;hide()',!a.m||!can(0,price(0,z))||req[z].some(k=>!has(0,k)))
-if(t.e===13)s+=item('Huurling werven','Een vrije plek en ruimte in je leger nodig','enter(u,sel);hide()',count(0)>=limit(0)||!near(t).some(v=>v.l&&!at(v)&&!v.c));if(t.e===9)s+=item('Lokale markt','Koop 10 ijzer voor 20 goud','pay(0,[20]);give(0,[0,0,0,0,10]);u.m=0;hide()',!a.m||!can(0,[20]))
+if(t.e===13)s+=item('Huurling werven','Een vrije plek en ruimte in je leger nodig','enter(u,sel);hide()',count(0)>=limit(0)||!near(t).some(v=>landOK(v)&&!at(v)&&!v.c));if(t.e===9)s+=item('Lokale markt','Koop 10 ijzer voor 20 goud','pay(0,[20]);give(0,[0,0,0,0,10]);u.m=0;hide()',!a.m||!can(0,[20]))
 s+=item('Eenheid ontbinden','Bespaar onderhoud','disband()')}
 modal('Tegel '+t.id,s)}
-function transport(id){let t=T[id];if(u.cargo){let a=u.cargo;a.t=id;a.m=0;g.units.push(a);byPos.set(id,a);u.cargo=null;enter(a,t)}else{u.cargo=at(t);remove(u.cargo)}u.m=0;hide()}
+function transport(id){let t=T[id];if(!landOK(t))return;if(u.cargo){let a=u.cargo;a.t=id;a.m=0;g.units.push(a);byPos.set(id,a);u.cargo=null;enter(a,t)}else{u.cargo=at(t);remove(u.cargo)}u.m=0;hide()}
 function promote(j){u.up.push(j);if(!j)u.h+=20;refresh();tile()}
 function disband(){if(confirm('Deze eenheid en eventuele passagier ontbinden?')){remove(u);u=null;hide()}}
 function ranking(){let high=Math.max(1,...P.map((p,i)=>score(i)));return P.map((p,i)=>'<div class="rank"><b>'+emblem[p.n]+' '+p.name+'</b><span>'+score(i)+' pt</span></div>'+meter(score(i),high)).join('')}
@@ -256,9 +266,10 @@ function village(){let j=season(),d=g.span-(g.turn-1)%g.span-1;modal('🏛️ Se
 function restoreHall(k){if(!can(0,packs[k][2])||g.bundles.includes(k))return;pay(0,packs[k][2]);g.bundles.push(k);log(packs[k][1]+' hersteld');tone(750);refresh();village()}
 function diary(){modal('📖 Dagboek',g.log.map(e=>'<p>'+e+'</p>').join('')||'Nog geen berichten.','village()')}
 function jobPic(j){return inline(j<15?unitArt[j]:10)}
-function menu(){modal('♛ Kroonlanden','<div class="quick">'+[['🏛️','Senaat','village()'],['📖','Dagboek','diary()'],['🗺️','Overzicht','hide();overview()'],['◈','Legenda','legend()'],['☷','Veldgids','farmHelp()'],['🎓','Rondleiding','g.tut=1;guide()'],['📜','Spelregels','help()']].map(([i,n,f])=>btn('<strong>'+i+'</strong>'+n,f)).join('')+'</div><h3>Kaart en bediening</h3><div class="row">'+[40,51,62].map((z,j)=>btn(['Compact','Groot','Extra groot'][j],'scale=opts.zoom='+z+';save();menu();draw()',(opts.zoom||51)===z?'sel':'')).join('')+'</div>'+['motion','weather','confirmMove','askTurn','fast','auto','sound','music'].map((k,j)=>btn(['✨ Animaties','Seizoenskleur','👣 Lopen bevestigen','⏳ Beurt bevestigen','⚡ Snelle beurten','🎯 Automatisch kiezen','🔔 Geluid','🎵 Muziek'][j]+'<b class="switch '+(opts[k]?'on':'')+'">'+(opts[k]?'Aan':'Uit')+'</b>',"toggle('"+k+"')",'item setting')).join('')+item('🏠 Startscherm','Spel '+(slot+1)+' · automatisch lokaal opslaan','setup()'))}
+function menu(){modal('♛ Kroonlanden','<div class="quick">'+[['🏛️','Senaat','village()'],['📖','Dagboek','diary()'],['🗺️','Overzicht','hide();overview()'],['◈','Legenda','legend()'],['☷','Veldgids','farmHelp()'],['🎓','Rondleiding','g.tut=1;guide()'],['📜','Spelregels','help()']].map(([i,n,f])=>btn('<strong>'+i+'</strong>'+n,f)).join('')+'</div><h3>Kaartsymbolen</h3><div class="row">'+btn('Alle symbolen','icons(false)',opts.essential?'':'sel')+btn('Alleen belangrijke','icons(true)',opts.essential?'sel':'')+'</div><p>Steden, dorpen, graan, bouwwerken, vondsten en eenheden blijven zichtbaar.</p><h3>Kaart en bediening</h3><div class="row">'+[40,51,62].map((z,j)=>btn(['Compact','Groot','Extra groot'][j],'scale=opts.zoom='+z+';save();menu();draw()',(opts.zoom||51)===z?'sel':'')).join('')+'</div>'+['motion','weather','confirmMove','askTurn','fast','auto','sound','music'].map((k,j)=>btn(['✨ Animaties','Seizoenskleur','👣 Lopen bevestigen','⏳ Beurt bevestigen','⚡ Snelle beurten','🎯 Automatisch kiezen','🔔 Geluid','🎵 Muziek'][j]+'<b class="switch '+(opts[k]?'on':'')+'">'+(opts[k]?'Aan':'Uit')+'</b>',"toggle('"+k+"')",'item setting')).join('')+item('🏠 Startscherm','Spel '+(slot+1)+' · automatisch lokaal opslaan','setup()'))}
+function icons(b){opts.essential=b;save();draw();menu()}
 function toggle(k){let top=$("panel").scrollTop;opts[k]=!opts[k];save();draw();menu();$("panel").scrollTop=top}
-function help(){modal('Spelregels','<p>Sleep de kaart en zoom met twee vingers. Tik op een troep en dan op een witte stip. Een weg kost een halve stap. Een rivier of berg kost twee stappen.</p><p>Een rood doel is vijandig. Bekijk eerst de voorspelde schade. Een aanval verbruikt de resterende stappen. Alleen een landtroep met bereik 1 kan een stad innemen. Een volledige beurt rust herstelt 16 HP.</p><p>Een kolonist kan buiten de grenzen op drie tegels afstand een stad stichten. Een werker verbetert eigen land via Acties. Kuststeden bouwen schepen. Selecteer een transportboot naast een landtroep om deze in te laden.</p><p>Elke stad groeit bij voldoende voedsel. Kies bij groei een bonus. Onderzoek Architectuur voor niveau 5. Bij tekorten kunnen rebellen verschijnen. Kampen krijgen elke vijf beurten versterking.</p><p>Oorlog is de uitgangssituatie. Na afloop van een verdrag hervatten de gevechten. Ontdekt gebied blijft zichtbaar.</p>'+victory()+'<p>Een stad levert 20 punten, elk niveau 6, elk gebouw 6, elke troep 2 en elke ontdekking 8.</p>','menu()')}
+function help(){modal('Spelregels','<p>Sleep de kaart en zoom met twee vingers. Tik op een troep en dan op een witte stip. Een weg kost een halve stap. Een rivier kost maximaal twee stappen. Bergen en vulkanen zijn voor iedereen onbegaanbaar.</p><p>Een rood doel is vijandig. Bekijk eerst de voorspelde schade. Een aanval verbruikt de resterende stappen. Alleen een landtroep met bereik 1 kan een stad innemen. Een volledige beurt rust herstelt 16 HP.</p><p>Een kolonist kan buiten de grenzen op drie tegels afstand een stad stichten. Een werker verbetert eigen land via Acties. Kuststeden bouwen schepen. Selecteer een transportboot naast een landtroep om deze in te laden.</p><p>Elke stad groeit bij voldoende voedsel. Kies bij groei een bonus. Onderzoek Architectuur voor niveau 5. Bij tekorten kunnen rebellen verschijnen. Kampen krijgen elke vijf beurten versterking.</p><p>Oorlog is de uitgangssituatie. Na afloop van een verdrag hervatten de gevechten. Ontdekt gebied blijft zichtbaar.</p>'+victory()+'<p>Een stad levert 20 punten, elk niveau 6, elk gebouw 6, elke troep 2 en elke ontdekking 8.</p>','menu()')}
 function tutorial(n){let show=g.tut===n;if(show)g.tut++;hide();if(show)guide()}
 function guide(){modal('Op weg · '+g.tut+' / 4','<p>'+['','Selecteer je hoofdstad. Kies via Bouw een werker of kolonist. Een stad bouwt één project tegelijk.','Kies via Kennis je eerste onderzoek. De pijlen tonen de volgorde.','Tik op Volgende om een troep te kiezen. Loop naar een witte stip om de wereld te ontdekken.','Tik op Beurt om te eindigen. De voorraad bovenin toont wat je per beurt ontvangt.'][g.tut]+'</p>'+btn('Naar de kaart','hide()','gold')+btn('Rondleiding stoppen','g.tut=0;hide()','item'),false)}
 function tap(X,Y,confirmed=false){if(busy||!$('veil').hidden)return;let t=hit(X,Y);if(!t||!t.seen)return
@@ -278,7 +289,7 @@ C.onwheel=e=>zoom(e.deltaY>0?.9:1.1)
 function resize(){let d=Math.min(devicePixelRatio,3);C.width=innerWidth*d;C.height=innerHeight*d;ctx.setTransform(d,0,0,d,0,0);if(T)draw()}
 window.onresize=resize;resize()
 const season=()=>Math.floor((g.turn-1)/g.span)%4, seasons=['🌱 Lente','☀ Zomer','🍂 Herfst','❄ Winter'],sprites=[];
-const toneSet=[['Zee','#40c9f8','#1474c5','Visserij en schepen'],['Grasland','#b4e970','#62ac4a','Voedsel en landbouw'],['Bos','#4bd9aa','#108362','Hout en houtzagerijen'],['Heuvels','#edaa7c','#b05c43','Steen en mijnen'],['Graan','#ffe581','#edaa26','Extra voedsel'],['Bergen','#b8c5e1','#647694','Steen en ijzer · zwaarder terrein'],['Eiland','#ffe6ab','#d6ae6e','Vestiging en landbouw'],['Onbekend','#354e6a','#20364f','Verken om te onthullen']]
+const toneSet=[['Zee','#429ebe','#16496e','Visserij en schepen'],['Grasland','#a7bc7c','#557644','Voedsel en landbouw'],['Bos','#4c9381','#154a43','Hout en houtzagerijen'],['Heuvels','#c19778','#80513d','Steen en mijnen'],['Graan','#e4c274','#b07c30','Extra voedsel'],['Bergen','#9aa8b7','#475566','Onbegaanbaar · steen en ijzer'],['Eiland','#dec6a1','#a08462','Vestiging en landbouw'],['Onbekend','#314559','#182636','Verken om te onthullen'],['Vulkaan','#292b30','#07080a','Onbegaanbaar · steen en ijzer']]
 const designs=[
 'M-16 -4 Q-12 -9 -6 -5 T5 -5 T16 -5 M-16 4 Q-12 -1 -6 3 T5 3 T16 3 M-11 11 Q-6 7 0 11 T11 11',
 'M0 14 Q-2 2 7 -6 M0 4 Q-6 -11 14 -14 Q17 4 0 7 M-2 9 Q-15 9 -14 -5 Q-5 -5 -2 5',
@@ -311,24 +322,39 @@ const designs=[
 const unitArt=[20,17,18,16,17,26,16,25,15,26,22,11,19,19,19],eventArt=[23,17,19,18,9,10,14,12,10,21,22,19,13,16],plotArt=[4,9,1,1,2,24,2,3,12,12,3,12,8,19,8,23,13]
 function inline(k){return '<svg class="insignia" viewBox="-20 -20 40 40"><path fill="none" stroke="#ffe0a2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="'+designs[k]+'"/></svg>'}
 function portrait(n){return nations[n]?inline(10)+'<b>'+nations[n][1]+'</b> · ':''}
-const cache=new Map(),elev=[2,10,12,17,10,24,7,6],hx=new Path2D('M0 -24.84 L31.176 -12.42 V12.42 L0 24.84 L-31.176 12.42 V-12.42 Z')
+designs.push('M-16 12 L-7 -5 H7 L16 12 Z M-9 0 L-4 3 L0 -1 L5 3 L10 0 M-5 -10 L-9 -15 M0 -10 V-17 M5 -10 L9 -15')
+const cache=new Map(),elev=[2,10,12,17,10,24,7,6,24],hx=new Path2D('M0 -24.84 L31.176 -12.42 V12.42 L0 24.84 L-31.176 12.42 V-12.42 Z')
 function badge(c,k,x,y,z,color='#fffefa'){c.save();c.translate(x,y);c.scale(z,z);c.lineCap=c.lineJoin='round';let p=new Path2D(designs[k]);c.lineWidth=5;c.strokeStyle='#09223639';c.stroke(p);c.lineWidth=3.1;c.strokeStyle=color;c.stroke(p);c.restore()}
 function chip(k,j){
-let id=k*100+j;if(cache.has(id))return cache.get(id)
-let cn=document.createElement('canvas');cn.width=216;cn.height=252;let c=cn.getContext('2d');c.scale(3,3);c.translate(36,54)
-let h=elev[k],[,light,dark]=toneSet[k]
-c.lineJoin='round';c.lineWidth=1.6;c.strokeStyle='#051929aa'
-c.fillStyle=dark;c.fill(hx);c.stroke(hx)
-for(let i=0;i<h;i++){c.translate(0,-1);c.fill(hx);c.fillStyle='#06192f59';c.fill(hx);c.fillStyle=dark}
-let a=c.createLinearGradient(-7,-24,8,22);a.addColorStop(0,light);a.addColorStop(1,dark);c.fillStyle=a;c.fill(hx);c.lineWidth=1.5;c.strokeStyle='#071e365e';c.stroke(hx)
-c.scale(.955,.94);let shine=c.createLinearGradient(0,-23,0,22);shine.addColorStop(0,'#ffffffdb');shine.addColorStop(.4,'#ffffff55');shine.addColorStop(.8,'#ffffff0d');shine.addColorStop(1,'#ffffff99');c.strokeStyle=shine;c.stroke(hx)
-c.save();c.clip(hx);c.fillStyle='#ffffff1a';c.beginPath();c.ellipse(-11,-22,46,16,-.22,0,7);c.fill();c.restore()
-if(j>=0)badge(c,j,0,-1,.88,k===4||k===6?'#754214':k===7?'#7995b2':'#fffdf2')
+const id=k*100+j;if(cache.has(id))return cache.get(id)
+const cn=document.createElement('canvas'),s=6;cn.width=72*s;cn.height=84*s
+const c=cn.getContext('2d'),h=elev[k],[,light,dark]=toneSet[k]
+c.scale(s,s);c.translate(36,54-h);c.lineJoin='round'
+function ramp(x,y,X,Y,...stops){let g=c.createLinearGradient(x,y,X,Y);stops.forEach((v,i)=>g.addColorStop(i/(stops.length-1),v));return g}
+function face(size,fill){c.save();c.scale(size,size);c.fillStyle=fill;c.fill(hx);c.restore()}
+let side=new Path2D('M-31.176 11 L0 23.8 L31.176 11 v'+(h+1.4)+' L0 '+(24.84+h)+' L-31.176 '+(12.42+h)+' Z')
+c.fillStyle=dark;c.fill(side)
+c.fillStyle=ramp(-31,0,31,0,'#0007','#ffffff15','#06122548','#1c2a3950','#05101d98','#0009','#01050b7a');c.fill(side)
+c.save();c.clip(side)
+for(let d of [h-2.6,h-1.6,h-.5]){c.save();c.translate(0,d);c.strokeStyle=d===h-1.6?'#ffffff4d':'#08111cab';c.lineWidth=.68;c.stroke(hx);c.restore()}
+c.restore()
+face(1,'#0a1422')
+face(.983,ramp(-26,-15,28,21,'#455565','#f5fbff','#718495','#344050','#b8c5cc','#637585','#edf6ff','#374757'))
+face(.951,'#152230')
+face(.937,ramp(-6,-19,10,24,light,dark))
+c.save();c.scale(.936,.936);c.clip(hx)
+c.fillStyle=ramp(-15,-21,14,24,'#ffffff3b','#ffffff08','#00000008','#1220311c','#ffffff20');c.fillRect(-32,-26,64,52)
+c.fillStyle=ramp(-14,-18,-10,2,'#ffffff00','#ffffff1e','#ffffff03')
+c.beginPath();c.ellipse(-11,-22,50,21,-.19,0,7);c.fill()
+c.strokeStyle=ramp(0,-24,0,24,'#ffffffbc','#ffffff28','#0c1a2a3a','#ffffff10','#ffffff64');c.lineWidth=1.6;c.stroke(hx)
+let n=31+k;for(let i=0;i<420;i++){n=n*16807%2147483647;let x=n%620/10-31;n=n*16807%2147483647;c.fillStyle=i%2?'#ffffff0a':'#0000000a';c.fillRect(x,n%500/10-25,1.35,.13)}
+c.restore()
+if(j>=0){c.shadowColor='#08162180';c.shadowBlur=4;c.shadowOffsetY=3;badge(c,j,0,0,.528,k===4||k===6?'#49321c':'#f6fbff')}
 cache.set(id,cn);return cn}
-const pitch=.69,kind=t=>t.seen?t.l:7,point=t=>[innerWidth/2+(t.X-x)*scale,innerHeight*.44+((t.Y-y)*pitch-elev[kind(t)]/36)*scale]
+const pitch=.69,kind=t=>t.seen?t.volcano?8:t.l:7,point=t=>[innerWidth/2+(t.X-x)*scale,innerHeight*.44+((t.Y-y)*pitch-elev[kind(t)]/36)*scale]
 function hit(X,Y){for(let i=T.length-1;i>=0;i--){let t=T[i],[a,b]=point(t),dx=Math.abs(X-a)*36/scale,dy=(Y-b)*36/scale;if(dx<=31.18&&dy>=-24.84+dx*.3984&&dy<=24.84-dx*.3984+elev[kind(t)])return t}}
-function art(t){return !t.seen?-1:t.c?8:t.crop!=null?plotArt[t.crop-6]:t.imp!=null?[9,2,12,21,16][t.imp]:t.e!=null?eventArt[t.e]:t.l}
-function legend(){modal('Kaartlegenda','<p>De kleur geeft het terrein aan. De hoogte loopt van laag water tot hoge bergen. Een gebouw, vondst of eenheid krijgt voorrang op het terreinsymbool. Tik op een vak voor details.</p>'+toneSet.map(([n,,,d],i)=>'<div class="guideRow"><img src="'+chip(i,i===7?-1:i).toDataURL()+'"><div><b>'+n+'</b><small>'+d+'</small></div></div>').join('')+'<h3>Op de kaart</h3><p>Een gekleurde rand markeert een rijk. Een ronde schijf is een eenheid. De balk toont gezondheid. Wit is bewegen, rood is aanvallen, goud is geselecteerd. Een blauwe streep is een rivier.</p>'+[[8,'Stad'],[9,'Boerderij'],[12,'Mijn'],[19,'Vloot of haven'],[16,'Fort of wacht'],[23,'Roverskamp'],[14,'Schat'],[13,'Kennis'],[21,'Handel']].map(([i,n])=>'<div class="guideRow">'+inline(i)+n+'</div>').join('')+'<h3>Eenheden</h3>'+roles.map((n,j)=>'<div class="guideRow">'+inline(unitArt[j])+n+'</div>').join(''),'world()')}
+function art(t){return !t.seen?-1:t.c?8:t.crop!=null?plotArt[t.crop-6]:t.imp!=null?[9,2,12,21,16][t.imp]:t.e!=null?eventArt[t.e]:opts.essential&&t.l!==4?-1:t.volcano?designs.length-1:t.l}
+function legend(){modal('Kaartlegenda','<p>De kleur geeft het terrein aan. De hoogte loopt van laag water tot hoge bergen. Een gebouw, vondst of eenheid krijgt voorrang op het terreinsymbool. Tik op een vak voor details.</p>'+toneSet.map(([n,,,d],i)=>'<div class="guideRow"><img src="'+chip(i,i===7?-1:i===8?designs.length-1:i).toDataURL()+'"><div><b>'+n+'</b><small>'+d+'</small></div></div>').join('')+'<h3>Op de kaart</h3><p>Een gekleurde rand markeert een rijk. Een ronde schijf is een eenheid. De balk toont gezondheid. Wit is bewegen, rood is aanvallen, goud is geselecteerd. Een blauwe streep is een rivier.</p>'+[[8,'Stad'],[9,'Boerderij'],[12,'Mijn'],[19,'Vloot of haven'],[16,'Fort of wacht'],[23,'Roverskamp'],[14,'Schat'],[13,'Kennis'],[21,'Handel']].map(([i,n])=>'<div class="guideRow">'+inline(i)+n+'</div>').join('')+'<h3>Eenheden</h3>'+roles.map((n,j)=>'<div class="guideRow">'+inline(unitArt[j])+n+'</div>').join(''),'world()')}
 function draw(){
 if(!T)return
 let c=ctx,W=innerWidth,H=innerHeight,z=scale/36,visible=[]
@@ -337,7 +363,7 @@ function dot(a,b,r,f){c.fillStyle=f;c.beginPath();c.arc(a,b,r,0,7);c.fill()}
 for(let t of T){
 let [a,b]=point(t);if(a< -90||a>W+90||b< -120||b>H+90)continue
 let k=kind(t),v=at(t)
-c.save();c.translate(a,b);c.scale(z,z);c.drawImage(chip(k,scale<15||v&&!t.c?-1:art(t)),-36,elev[k]-54,72,84)
+c.save();c.translate(a,b);c.scale(z,z);c.imageSmoothingEnabled=true;c.imageSmoothingQuality="high";c.drawImage(chip(k,scale<15||v&&!t.c?-1:art(t)),-36,elev[k]-54,72,84)
 if(t.seen){
 visible.push(t)
 if(t.owner!=null||t===sel||attack.has(t)){c.save();c.scale(.93,.93);c.strokeStyle=attack.has(t)?'#ff404e':t===sel?'#ffde72':colors[T[t.owner].c.i];c.lineWidth=t===sel||attack.has(t)?3:1.75;c.stroke(hx);c.restore()}
@@ -348,9 +374,9 @@ c.restore()}
 if(opts.weather){c.fillStyle=['#a5fff107','#ffde620b','#ef621514','#c3e3ff22'][season()];c.fillRect(0,0,W,H)}
 for(let t of visible){let v=at(t),[a,b]=point(t);if(!v&&!t.c)continue
 c.save();c.translate(a,b);c.scale(z,z)
-if(v){let walk=travel.get(v);c.save();if(walk&&opts.motion){let p=clamp((performance.now()-walk.at)/290,0,1),[i,j]=point(walk.from);c.translate((i-a)*(1-p)**2/z,(j-b)*(1-p)**2/z-6*Math.sin(p*Math.PI))}
+if(v){let walk=travel.get(v);c.save();if(walk&&opts.motion){let p=clamp((performance.now()-walk.at)/walk.duration,0,1)*(walk.way.length-1),k=Math.min(Math.floor(p),walk.way.length-2),f=p-k,[i,j]=point(walk.way[k]),[l,m]=point(walk.way[k+1]);c.translate((i+(l-i)*f-a)/z,(j+(m-j)*f-b)/z-4*Math.sin(f*Math.PI))}
 c.translate(t.c?14:0,t.c?-14:-4)
-let color=attack.has(t)?'#ff344e':colors[v.i];dot(0,2,15,'#03192f99');dot(0,0,15,color);dot(0,0,13,'#102a45');badge(c,unitArt[v.k],0,0,.59)
+let color=attack.has(t)?'#ff344e':colors[v.i];dot(0,2,12,'#03192f99');dot(0,0,12,color);dot(0,0,10,'#10202f');badge(c,unitArt[v.k],0,0,.354)
 if(scale>20){c.fillStyle='#12263e';c.fillRect(-11,14,22,3);c.fillStyle='#8cffa8';c.fillRect(-11,14,v.h/maxhp(v)*22,2.4);if(!v.i&&v.m)dot(11,-10,3,'white');if(!v.i&&rank(v)>v.up.length)dot(-11,-10,4,'#ffb533')}
 c.restore()}
 if(t.c&&scale>=22){let n=t.c.name;c.font='600 9px system-ui';c.textAlign='center';let w=c.measureText(n).width+11;c.fillStyle='#091e33';c.beginPath();c.roundRect(-w/2,13,w,14,5);c.fill();c.strokeStyle=colors[t.c.i];c.lineWidth=1;c.stroke();c.fillStyle='white';c.fillText(n,0,23)}
